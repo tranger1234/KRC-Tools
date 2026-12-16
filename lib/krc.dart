@@ -153,16 +153,22 @@ class KrcLine {
 /// 一份 KRC 文档：元信息行、歌词行、以及原样保留的其他行
 /// （如 [hash:]、[total:]、[language:]，酷狗靠它们匹配歌曲，不可乱改）。
 class KrcDocument {
-  KrcDocument._(this._entries);
+  KrcDocument._(this._entries, this.lineEnding);
 
   final List<_Entry> _entries;
+
+  /// 原文件的换行符。真实酷狗 KRC 为 CRLF，保存时原样保留，
+  /// 做到除改动行外与原文件逐字一致。
+  final String lineEnding;
 
   static final _lyricRe = RegExp(r'^\[(\d+),(\d+)\](.*)$');
   static final _segRe = RegExp(r'<(\d+),(\d+),(\d+)>');
   static final _metaRe = RegExp(r'^\[([A-Za-z#]+):(.*)\]$');
 
-  /// 不可编辑、原样保留的元信息键
-  static const preservedKeys = {'id', 'hash', 'total', 'language', 'offset'};
+  /// 不可编辑、原样保留的元信息键（酷狗匹配/偏移字段，改了可能对不上歌）
+  static const preservedKeys = {
+    'id', 'hash', 'total', 'language', 'offset', 'manualoffset', 'sign', 'qq',
+  };
 
   factory KrcDocument.parse(String text) {
     final entries = <_Entry>[];
@@ -202,7 +208,7 @@ class KrcDocument {
         entries.add(_Entry.raw(line));
       }
     }
-    return KrcDocument._(entries);
+    return KrcDocument._(entries, text.contains('\r\n') ? '\r\n' : '\n');
   }
 
   List<KrcLine> get lyricLines => [
@@ -228,12 +234,13 @@ class KrcDocument {
     final buf = StringBuffer();
     for (final e in _entries) {
       if (e.line != null) {
-        buf.writeln(e.line!.toKrcLine());
+        buf.write(e.line!.toKrcLine());
       } else if (e.metaKey != null) {
-        buf.writeln('[${e.metaKey}:${e.metaValue}]');
+        buf.write('[${e.metaKey}:${e.metaValue}]');
       } else {
-        buf.writeln(e.raw!);
+        buf.write(e.raw!);
       }
+      buf.write(lineEnding);
     }
     return buf.toString();
   }

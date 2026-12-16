@@ -52,6 +52,19 @@ void main() {
     expect(doc.toPlainText(), contains('Hello world'));
   });
 
+  test('CRLF 原样保留，manualoffset/sign/qq 不可编辑原样保留', () {
+    // 真实酷狗 KRC 为 CRLF 换行（2026-12-16 用 4 个真实样本核对）
+    const crlf = '[ar:伍佰]\r\n[manualoffset:0]\r\n[sign:]\r\n[qq:]\r\n'
+        '[0,1000]<0,500,0>你<500,500,0>好\r\n';
+    final doc = KrcDocument.parse(crlf);
+    expect(doc.toKrcText(), crlf);
+    expect(doc.metadata.map((e) => e.$1), ['ar']);
+    doc.lyricLines[0].setPlainText('明天');
+    expect(doc.toKrcText(), contains('[manualoffset:0]\r\n'));
+    expect(KrcCodec.decode(KrcCodec.encode(doc.toKrcText())),
+        doc.toKrcText());
+  });
+
   test('非 KRC 文件报错', () {
     expect(() => KrcCodec.decode([1, 2, 3, 4, 5]),
         throwsA(isA<FormatException>()));
