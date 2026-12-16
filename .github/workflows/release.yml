@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # windows-latest 新镜像 bash 里没了 unzip，flutter-action 解压 SDK 会失败
+      # （musicBox 2026-12-11 实测）。手动下载 Flutter SDK，PowerShell 解压。
+      - name: Setup Flutter (manual, no unzip dependency)
+        shell: pwsh
+        run: |
+          $releases = Invoke-RestMethod "https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json"
+          $stableHash = $releases.current_release.stable
+          $rel = $releases.releases | Where-Object { $_.hash -eq $stableHash } | Select-Object -First 1
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/$($rel.archive)"
+          Write-Host "Flutter $($rel.version) $url"
+          Invoke-WebRequest $url -OutFile flutter.zip
+          Expand-Archive flutter.zip -DestinationPath C:\flutter-sdk -Force
+          echo "C:\flutter-sdk\flutter\bin" >> $env:GITHUB_PATH
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Assemble release folder
+        shell: pwsh
+        run: |
+          $buildOut = "build/windows/x64/runner/Release"
+          if (-not (Test-Path $buildOut)) { $buildOut = "build/windows/runner/Release" }
+          Get-ChildItem $buildOut
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "$buildOut/*" dist/ -Recurse -Force
+          Copy-Item README.md dist/使用说明-README.md
+          Get-ChildItem dist -Recurse | Select-Object FullName, Length
+
+      - name: Bundle MSVC runtime DLLs
+        shell: pwsh
+        run: |
+          $roots = @()
+          foreach ($base in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio")) {
+            if (Test-Path $base) {
+              $roots += Get-ChildItem -Path (Join-Path $base "*\*\VC\Redist\MSVC") -Directory -ErrorAction SilentlyContinue
+            }
+          }
+          if (-not $roots) { throw "MSVC Redist directory not found" }
+          $crtDirs = foreach ($root in $roots) {
+            Get-ChildItem $root.FullName -Directory | ForEach-Object {
+              $x64 = Join-Path $_.FullName "x64"
+              if (Test-Path $x64) {
+                Get-ChildItem $x64 -Directory -Filter "Microsoft.VC*.CRT" | ForEach-Object {
+                  [PSCustomObject]@{ Version = $_.Parent.Parent.Name; Path = $_.FullName }
+                }
+              }
+            }
+          }
+          $crt = $crtDirs | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Microsoft.VC*.CRT x64 directory not found" }
+          Write-Host "Using MSVC CRT $($crt.Version) from $($crt.Path)"
+          Copy-Item (Join-Path $crt.Path "*.dll") dist/ -Force
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            if (-not (Test-Path (Join-Path "dist" $dll))) { throw "Required runtime DLL missing: $dll" }
+            Write-Host "bundled $dll"
+          }
+
+      - name: Zip release
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath KRC-Tools-windows-x64.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: KRC-Tools-windows-x64.zip
+
+  release:
+    needs: [build-windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            KRC-Tools-windows-x64.zip
