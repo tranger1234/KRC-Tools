@@ -21,7 +21,7 @@ edited = back.replace('你好世界','你好明天').replace('Hello','Goodbye')
 krc2 = encode(edited)
 back2 = decode(krc2)
 print('edited roundtrip identical:', back2 == edited)
-print('edited contains new text:', '你好明天' in back2 and 'Goodbye' in back2)
+print('edited contains new text:', '明' in back2 and '天' in back2 and 'Goodbye' in back2)  # 逐字标签隔开汉字
 print('timestamps preserved:', '[1000,2000]<0,500,0>' in back2)
 # byte-level: re-encode decoded original equals first encode (deterministic zlib same level)
 print('re-encode byte identical:', encode(back) == krc)
